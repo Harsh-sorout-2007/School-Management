@@ -1,0 +1,58 @@
+
+# ==============================
+# Go binaries and build artifacts
+# ==============================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Coverage and profiling
+coverage.html
+coverage.txt
+coverage.xml
+*.coverprofile
+profile.cov
+
+# ==============================
+# Environment variables / secrets
+# ==============================
+.env
+.env.*
+!.env.example
+
+# ==============================
+# SSL / TLS certificates and keys
+# ==============================
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+
+# ==============================
+# Go workspace
+# ==============================
+go.work
+go.work.sum
+
+# ==============================
+# Dependencies
+# ==============================
+# vendor/
+
+# ==============================
+# IDE / Editor
+# ==============================
+.vscode/
+.idea/
+
+# ==============================
+# OS files
+# ==============================
+.DS_Store
+Thumbs.db
