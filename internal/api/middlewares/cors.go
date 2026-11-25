@@ -1,6 +1,9 @@
 package middlewares
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+)
 
 var allowedOrigins = []string{
 	"https://my-origin-url.com",
@@ -8,7 +11,10 @@ var allowedOrigins = []string{
 }
 
 func Cors(next http.Handler) http.Handler {
+	fmt.Println("Cors begins ...")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println("Cors returned ...")
+
 		origin := r.Header.Get("Origin")
 
 		if isOriginAllowed(origin) {
@@ -28,6 +34,7 @@ func Cors(next http.Handler) http.Handler {
 		}
 
 		next.ServeHTTP(w, r)
+		fmt.Println("Cors ends...")
 	})
 }
 

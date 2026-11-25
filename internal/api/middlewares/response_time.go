@@ -7,8 +7,9 @@ import (
 )
 
 func ReponseTimeMiddleware(next http.Handler) http.Handler {
+	fmt.Println("ResponseTime begins ...")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Println("Received Request from Response Time Middleware")
+		fmt.Println("ResponseTime returned ...")
 		start := time.Now()
 
 		//create a custom ResponseWriter to capture status code
@@ -23,7 +24,7 @@ func ReponseTimeMiddleware(next http.Handler) http.Handler {
 		//Log the request details
 		duration = time.Since(start)
 		fmt.Printf("Method: %s, URL: %s, Status: %d, Duration:%v \n", r.Method, r.URL, wrappedWriter.status, duration)
-		fmt.Println("Sent response from Response Time Middleware")
+		fmt.Println("ResponseTime ends ...")
 	})
 }
 

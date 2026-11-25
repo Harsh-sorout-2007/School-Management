@@ -1,9 +1,15 @@
 package middlewares
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+)
 
 func SecurityHeaders(next http.Handler) http.Handler {
+	fmt.Println("SecurityHeaders begins ...")
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println("SecurityHeaders returned ...")
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
 
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -21,6 +27,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
 		w.Header().Set("Permissions-Policy", "geolocation=(self), microphone=()")
 		next.ServeHTTP(w, r)
+		fmt.Println("SecurityHeaders ends ...")
 	})
 
 }
