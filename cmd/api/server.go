@@ -21,11 +21,13 @@ func main() {
 		return
 	}
 
-	_, err = sqlconnect.ConnectDb()
+	db, err := sqlconnect.ConnectDb()
 	if err != nil {
 		fmt.Println("Error: ", err)
 		return
 	}
+
+	defer db.Close()
 
 	port := os.Getenv("API_PORT")
 

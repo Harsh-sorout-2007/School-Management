@@ -1,47 +1,15 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	ml "restapi/internal/models"
+	"restapi/internal/repository/sqlconnect"
 	"strconv"
 	"strings"
-	"sync"
 )
-
-var (
-	teachers = make(map[int]ml.Teacher)
-	mutex    = &sync.Mutex{}
-	nextId   = 1
-)
-
-func init() {
-	teachers[nextId] = ml.Teacher{
-		ID:        nextId,
-		FirstName: "John",
-		LastName:  "Doe",
-		Class:     "9A",
-		Subject:   "Math",
-	}
-	nextId++
-	teachers[nextId] = ml.Teacher{
-		ID:        nextId,
-		FirstName: "Jane",
-		LastName:  "Smith",
-		Class:     "10A",
-		Subject:   "Algebra",
-	}
-	nextId++
-	teachers[nextId] = ml.Teacher{
-		ID:        nextId,
-		FirstName: "Jane",
-		LastName:  "Doe",
-		Class:     "11A",
-		Subject:   "English",
-	}
-	nextId++
-}
 
 func TeacherHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -58,26 +26,69 @@ func TeacherHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func isValidSortOrder(order string) bool {
+	return order == "asc" || order == "desc"
+}
+
+func isValidSortField(field string) bool {
+	validFields := map[string]bool{
+		"id":         true,
+		"first_name": true,
+		"last_name":  true,
+		"email":      true,
+		"class":      true,
+		"subject":    true,
+	}
+	return validFields[field]
+}
+
 func getTeachersHandler(w http.ResponseWriter, r *http.Request) {
+
+	db, err := sqlconnect.ConnectDb()
+	if err != nil {
+		http.Error(w, "Error connecting the database", http.StatusInternalServerError)
+		return
+	}
+	defer db.Close()
 
 	path := strings.TrimPrefix(r.URL.Path, "/teachers/")
 	idStr := strings.TrimSuffix(path, "/")
 	fmt.Println("ID:", idStr)
 
 	if idStr == "" {
-		firstName := r.URL.Query().Get("first_name")
-		lastName := r.URL.Query().Get("last_name")
 
-		teacherList := make([]ml.Teacher, 0, len(teachers))
+		query := "SELECT id,first_name,last_name,email,class,subject FROM teachers WHERE 1=1"
+		var args []interface{}
 
-		for _, teacher := range teachers {
-			if (firstName == "" || teacher.FirstName == firstName) && (lastName == "" || teacher.LastName == lastName) {
-				teacherList = append(teacherList, teacher)
-			}
+		query, args = addFilters(r, query, args)
+
+		query = addSorting(r, query)
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			fmt.Println(err)
+			http.Error(w, "Database Query Error", http.StatusInternalServerError)
+			return
 		}
+		defer rows.Close()
+
+		teacherList := make([]ml.Teacher, 0)
+		for rows.Next() {
+			var teacher ml.Teacher
+			err := rows.Scan(&teacher.ID, &teacher.FirstName, &teacher.LastName, &teacher.Email, &teacher.Class, &teacher.Subject)
+			if err != nil {
+				http.Error(w, "Error scanning database results", http.StatusInternalServerError)
+				return
+			}
+			teacherList = append(teacherList, teacher)
+		}
+		if err := rows.Err(); err != nil {
+			http.Error(w, "Error reading database rows", http.StatusInternalServerError)
+			return
+		}
+
 		response := struct {
-			Status string    `json:"status"`
-			Count  int       `json:"count"`
+			Status string       `json:"status"`
+			Count  int          `json:"count"`
 			Data   []ml.Teacher `json:"data"`
 		}{
 			Status: "success",
@@ -90,44 +101,112 @@ func getTeachersHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
+			http.Error(w, "Invalid teacher ID", http.StatusBadRequest)
+			return
+		}
+
+		var teacher ml.Teacher
+		err = db.QueryRow("SELECT id, first_name,last_name,email,class,subject FROM teachers WHERE id=$1", id).Scan(&teacher.ID, &teacher.FirstName, &teacher.LastName, &teacher.Email, &teacher.Class, &teacher.Subject)
+		if err == sql.ErrNoRows {
+			http.Error(w, "Teacher Not found", http.StatusNotFound)
+			return
+		} else if err != nil {
 			fmt.Println(err)
+			http.Error(w, "Database query error", http.StatusInternalServerError)
 			return
 		}
-
-		teacher, exists := teachers[id]
-		if !exists {
-			http.Error(w, "ml.Teacher Not Found", http.StatusNotFound)
-			return
-		}
-
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(teacher)
 
 	}
 }
 
+func addSorting(r *http.Request, query string) string {
+	sortParams := r.URL.Query()["sortby"]
+	if len(sortParams) > 0 {
+		query += " ORDER BY"
+		for i, param := range sortParams {
+			parts := strings.Split(param, ":")
+			if len(parts) != 2 {
+				continue
+			}
+			field, order := parts[0], parts[1]
+			if !isValidSortField(field) || !isValidSortOrder(order) {
+				continue
+			}
+
+			if i > 0 {
+				query += ","
+			}
+			query += " " + field + " " + order
+		}
+	}
+	return query
+}
+
+func addFilters(r *http.Request, query string, args []interface{}) (string, []interface{}) {
+	params := map[string]string{
+		"first_name": "first_name",
+		"last_name":  "last_name",
+		"email":      "email",
+		"class":      "class",
+		"subject":    "subject",
+	}
+	for param, dbField := range params {
+		value := r.URL.Query().Get(param)
+		if value != "" {
+			query += " AND " + dbField + " =$1"
+			args = append(args, value)
+		}
+	}
+	return query, args
+}
+
 func postTeacherHandler(w http.ResponseWriter, r *http.Request) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	db, err := sqlconnect.ConnectDb()
+	if err != nil {
+		http.Error(w, "Error connecting the database", http.StatusInternalServerError)
+		return
+	}
+	defer db.Close()
 
 	var newTeachers []ml.Teacher
-	err := json.NewDecoder(r.Body).Decode(&newTeachers)
+	err = json.NewDecoder(r.Body).Decode(&newTeachers)
 	if err != nil {
 		http.Error(w, "Invalid Request Body", http.StatusBadRequest)
+		return
 	}
 
+	query := "INSERT INTO teachers (first_name, last_name, email, class, subject) VALUES ($1, $2, $3, $4, $5) RETURNING id"
+
 	addedTeachers := make([]ml.Teacher, len(newTeachers))
+
 	for i, newTeacher := range newTeachers {
-		newTeacher.ID = nextId
-		teachers[nextId] = newTeacher
+		var lastID int
+
+		err := db.QueryRow(
+			query,
+			newTeacher.FirstName,
+			newTeacher.LastName,
+			newTeacher.Email,
+			newTeacher.Class,
+			newTeacher.Subject,
+		).Scan(&lastID)
+
+		if err != nil {
+			http.Error(w, "Error inserting into database", http.StatusInternalServerError)
+			return
+		}
+
+		newTeacher.ID = lastID
 		addedTeachers[i] = newTeacher
-		nextId++
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	response := struct {
-		Status string    `json:"status"`
-		Count  int       `json:"count"`
+		Status string       `json:"status"`
+		Count  int          `json:"count"`
 		Data   []ml.Teacher `json:"data"`
 	}{
 		Status: "success",
