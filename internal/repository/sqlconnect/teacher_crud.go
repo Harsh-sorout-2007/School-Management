@@ -6,11 +6,13 @@ import (
 	"log"
 	"net/http"
 	"reflect"
-	ml "restapi/internal/models"
+	"restapi/internal/models"
+	"restapi/pkg/utils"
 	"strconv"
 	"strings"
 )
 
+// ----------------------sorting--------------------------------
 func isValidSortOrder(order string) bool {
 	return order == "asc" || order == "desc"
 }
@@ -61,18 +63,67 @@ func addFilters(r *http.Request, query string, args []interface{}) (string, []in
 	for param, dbField := range params {
 		value := r.URL.Query().Get(param)
 		if value != "" {
-			query += " AND " + dbField + " =$1"
 			args = append(args, value)
+			query += " AND " + dbField + fmt.Sprintf("=$%d", len(args))
 		}
 	}
 	return query, args
 }
 
-func GetTeachersDBHandler(teachers []ml.Teacher, r *http.Request) ([]ml.Teacher, error) {
+//---------------------Query--------------------------------------
+
+func generateInsertQuery(model interface{}) string {
+	modelType := reflect.TypeOf(model)
+
+	count := 0
+	var columns, placeholders string
+
+	for i := 0; i < modelType.NumField(); i++ {
+		dbTag := modelType.Field(i).Tag.Get("db")
+		dbTag = strings.TrimSuffix(dbTag, ",omitempty")
+
+		if dbTag != "" && dbTag != "id" {
+			if columns != "" {
+				columns += ", "
+				placeholders += ", "
+			}
+
+			columns += dbTag
+			count++
+
+			placeholders += fmt.Sprintf("$%d", count)
+		}
+	}
+
+	return fmt.Sprintf(
+		"INSERT INTO teachers (%s) VALUES (%s) RETURNING id",
+		columns,
+		placeholders,
+	)
+}
+
+func getStructValues(model interface{}) []interface{} {
+	modelValue := reflect.ValueOf(model)
+	modelType := modelValue.Type()
+
+	values := []interface{}{}
+
+	for i := 0; i < modelType.NumField(); i++ {
+		dbTag := modelType.Field(i).Tag.Get("db")
+
+		if dbTag != "" && dbTag != "id,omitempty" {
+			values = append(values, modelValue.Field(i).Interface())
+		}
+	}
+
+	return values
+}
+
+// ************************************Handlers*************************************
+func GetTeachersDBHandler(teachers []models.Teacher, r *http.Request) ([]models.Teacher, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error( "Error connecting the database", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error connecting the database")
 	}
 	defer db.Close()
 
@@ -86,75 +137,61 @@ func GetTeachersDBHandler(teachers []ml.Teacher, r *http.Request) ([]ml.Teacher,
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		fmt.Println(err)
-		// http.Error(w, "Database Query Error", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Database Query Error")
 	}
 	defer rows.Close()
 
-	// teacherList := make([]ml.Teacher, 0)
 	for rows.Next() {
-		var teacher ml.Teacher
+		var teacher models.Teacher
 		err := rows.Scan(&teacher.ID, &teacher.FirstName, &teacher.LastName, &teacher.Email, &teacher.Class, &teacher.Subject)
 		if err != nil {
-			// http.Error(w, "Error scanning database results", http.StatusInternalServerError)
-			return nil, err
+			return nil, utils.ErrorHandler(err, "Error scanning database results")
 		}
 		teachers = append(teachers, teacher)
 	}
 	if err := rows.Err(); err != nil {
-		// http.Error(w, "Error reading database rows", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error reading database rows")
 	}
 	return teachers, nil
 }
 
-func GetTeacherByIdDBHandler(id int) (ml.Teacher, error) {
+func GetTeacherByIdDBHandler(id int) (models.Teacher, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Error connecting the database", http.StatusInternalServerError)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Error connecting the database")
 	}
 	defer db.Close()
 
-	var teacher ml.Teacher
+	var teacher models.Teacher
 	err = db.QueryRow("SELECT id, first_name,last_name,email,class,subject FROM teachers WHERE id=$1", id).Scan(&teacher.ID, &teacher.FirstName, &teacher.LastName, &teacher.Email, &teacher.Class, &teacher.Subject)
 	if err == sql.ErrNoRows {
-		// http.Error(w, "Teacher Not found", http.StatusNotFound)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Teacher Not found")
 	} else if err != nil {
 		fmt.Println(err)
-		// http.Error(w, "Database query error", http.StatusInternalServerError)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Database query error")
 	}
 	return teacher, nil
 }
 
-func PostTeacherDBHandler(newTeachers []ml.Teacher) ([]ml.Teacher, error) {
+func PostTeacherDBHandler(newTeachers []models.Teacher) ([]models.Teacher, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Error connecting the database", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error connecting the database")
 	}
 	defer db.Close()
-	query := "INSERT INTO teachers (first_name, last_name, email, class, subject) VALUES ($1, $2, $3, $4, $5) RETURNING id"
 
-	addedTeachers := make([]ml.Teacher, len(newTeachers))
+	addedTeachers := make([]models.Teacher, len(newTeachers))
 
 	for i, newTeacher := range newTeachers {
 		var lastID int
 
-		err := db.QueryRow(
-			query,
-			newTeacher.FirstName,
-			newTeacher.LastName,
-			newTeacher.Email,
-			newTeacher.Class,
-			newTeacher.Subject,
-		).Scan(&lastID)
+		query := generateInsertQuery(newTeacher)
+		values := getStructValues(newTeacher)
+
+		err := db.QueryRow(query, values...).Scan(&lastID)
 
 		if err != nil {
-			// http.Error(w, "Error inserting into database", http.StatusInternalServerError)
-			return nil, err
+			return nil, utils.ErrorHandler(err, "Error inserting into database")
 		}
 
 		newTeacher.ID = lastID
@@ -163,33 +200,29 @@ func PostTeacherDBHandler(newTeachers []ml.Teacher) ([]ml.Teacher, error) {
 	return addedTeachers, nil
 }
 
-func PutTeacherDBHandler(id int, updateTeacher ml.Teacher) (ml.Teacher, error) {
+func PutTeacherDBHandler(id int, updateTeacher models.Teacher) (models.Teacher, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Unable to connect to database", http.StatusInternalServerError)
 		log.Println(err)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Unable to connect to database")
 	}
 	defer db.Close()
 
-	var existingTeacher ml.Teacher
+	var existingTeacher models.Teacher
 	err = db.QueryRow("SELECT id , first_name,last_name,email,class,subject FROM teachers WHERE id=$1", id).Scan(&existingTeacher.ID, &existingTeacher.FirstName, &existingTeacher.LastName, &existingTeacher.Email, &existingTeacher.Class, &existingTeacher.Subject)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
-			// http.Error(w, "Teacher not found", http.StatusNotFound)
-			return ml.Teacher{}, err
+			return models.Teacher{}, utils.ErrorHandler(err, "Teacher not found")
 		}
-		// http.Error(w, "Unable to retrieve data", http.StatusInternalServerError)
 		log.Println(err)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Unable to retrieve data")
 	}
 
 	updateTeacher.ID = existingTeacher.ID
 	_, err = db.Exec("UPDATE teachers SET first_name=$1, last_name=$2,email=$3,class=$4,subject=$5 WHERE id=$6", updateTeacher.FirstName, updateTeacher.LastName, updateTeacher.Email, updateTeacher.Class, updateTeacher.Subject, updateTeacher.ID)
 	if err == sql.ErrNoRows {
-		// http.Error(w, "Error updating teacher", http.StatusInternalServerError)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Error updating teacher")
 	}
 	return updateTeacher, nil
 }
@@ -197,45 +230,39 @@ func PutTeacherDBHandler(id int, updateTeacher ml.Teacher) (ml.Teacher, error) {
 func UpdateTeachersDBHandler(updates []map[string]interface{}) error {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Unable to connect to database", http.StatusInternalServerError)
 		log.Println(err)
-		return err
+		return utils.ErrorHandler(err, "Unable to connect to database")
 	}
 	defer db.Close()
 
 	tx, err := db.Begin()
 
 	if err != nil {
-		// http.Error(w, "Errort starting transaction", http.StatusInternalServerError)
-		return err
+		return utils.ErrorHandler(err, "Errort starting transaction")
 	}
 
 	for _, update := range updates {
 		idStr, ok := update["id"].(string)
 		if !ok {
 			tx.Rollback()
-			// http.Error(w, "Invalid teacher ID in update", http.StatusBadRequest)
-			return err
+			return utils.ErrorHandler(err, "Invalid teacher ID in update")
 		}
 
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			tx.Rollback()
-			// http.Error(w, "Error converting ID to int", http.StatusBadRequest)
-			return err
+			return utils.ErrorHandler(err, "Error converting ID to int")
 		}
 
-		var teacherFromDb ml.Teacher
+		var teacherFromDb models.Teacher
 		err = tx.QueryRow("SELECT id , first_name,last_name,email,class,subject From teachers where id=$1", id).Scan(&teacherFromDb.ID, &teacherFromDb.FirstName, &teacherFromDb.LastName, &teacherFromDb.Email, &teacherFromDb.Class, &teacherFromDb.Subject)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				tx.Rollback()
-				// http.Error(w, "Teacher not found", http.StatusNotFound)
-				return err
+				return utils.ErrorHandler(err, "Teacher not found")
 			}
 			tx.Rollback()
-			// http.Error(w, "Error retrieving teacher", http.StatusInternalServerError)
-			return err
+			return utils.ErrorHandler(err, "Error retrieving teacher")
 		}
 
 		teacherVal := reflect.ValueOf(&teacherFromDb).Elem()
@@ -255,8 +282,7 @@ func UpdateTeachersDBHandler(updates []map[string]interface{}) error {
 							fieldVal.Set(val.Convert(fieldVal.Type()))
 						} else {
 							tx.Rollback()
-							log.Printf("cannot convert %v to %v", val.Type(), fieldVal.Type())
-							return err
+							return utils.ErrorHandler(fmt.Errorf("cannot convert %v to %v", val.Type(), fieldVal.Type()), "Invalid field value")
 						}
 					}
 					break
@@ -266,39 +292,34 @@ func UpdateTeachersDBHandler(updates []map[string]interface{}) error {
 		_, err = tx.Exec("UPDATE teachers SET first_name=$1,last_name=$2,email=$3,class=$4,subject=$5 WHERE id=$6", teacherFromDb.FirstName, teacherFromDb.LastName, teacherFromDb.Email, teacherFromDb.Class, teacherFromDb.Subject, teacherFromDb.ID)
 		if err != nil {
 			tx.Rollback()
-			// http.Error(w, "Error updating teacher", http.StatusInternalServerError)
-			return err
+			return utils.ErrorHandler(err, "Error updating teacher")
 		}
 	}
 
 	err = tx.Commit()
 	if err != nil {
-		// http.Error(w, "Error Committing transaction", http.StatusInternalServerError)
-		return err
+		return utils.ErrorHandler(err, "Error Committing transaction")
 	}
 	return nil
 }
 
-func UpdateTeacherByIdDBHandler(id int, updates map[string]interface{}) (ml.Teacher, error) {
+func UpdateTeacherByIdDBHandler(id int, updates map[string]interface{}) (models.Teacher, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Unable to connect to database", http.StatusInternalServerError)
 		log.Println(err)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Unable to connect to database")
 	}
 	defer db.Close()
 
-	var existingTeacher ml.Teacher
+	var existingTeacher models.Teacher
 	err = db.QueryRow("SELECT id , first_name,last_name,email,class,subject FROM teachers WHERE id=$1", id).Scan(&existingTeacher.ID, &existingTeacher.FirstName, &existingTeacher.LastName, &existingTeacher.Email, &existingTeacher.Class, &existingTeacher.Subject)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
-			// http.Error(w, "Teacher not found", http.StatusNotFound)
-			return ml.Teacher{}, err
+			return models.Teacher{}, utils.ErrorHandler(err, "Teacher not found")
 		}
-		// http.Error(w, "Unable to retrieve data", http.StatusInternalServerError)
 		log.Println(err)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Unable to retrieve data")
 	}
 
 	teacherVal := reflect.ValueOf(&existingTeacher).Elem()
@@ -317,8 +338,7 @@ func UpdateTeacherByIdDBHandler(id int, updates map[string]interface{}) (ml.Teac
 
 	_, err = db.Exec("UPDATE teachers SET first_name=$1, last_name=$2,email=$3,class=$4,subject=$5 WHERE id=$6", existingTeacher.FirstName, existingTeacher.LastName, existingTeacher.Email, existingTeacher.Class, existingTeacher.Subject, existingTeacher.ID)
 	if err == sql.ErrNoRows {
-		// http.Error(w, "Error updating teacher", http.StatusInternalServerError)
-		return ml.Teacher{}, err
+		return models.Teacher{}, utils.ErrorHandler(err, "Error updating teacher")
 	}
 	return existingTeacher, nil
 }
@@ -326,26 +346,22 @@ func UpdateTeacherByIdDBHandler(id int, updates map[string]interface{}) (ml.Teac
 func DeleteTeacherByIdDBHandler(id int) error {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Unable to connect to database", http.StatusInternalServerError)
 		log.Println(err)
-		return err
+		return utils.ErrorHandler(err, "Unable to connect to database")
 	}
 	defer db.Close()
 
 	result, err := db.Exec("DELETE FROM teachers WHERE id=$1", id)
 	if err != nil {
-		// http.Error(w, "Error Deleting Teacher ", http.StatusInternalServerError)
-		return err
+		return utils.ErrorHandler(err, "Error Deleting Teacher")
 	}
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
-		// http.Error(w, "Error retrieving delete result", http.StatusInternalServerError)
-		return err
+		return utils.ErrorHandler(err, "Error retrieving delete result")
 	}
 
 	if rowsAffected == 0 {
-		// http.Error(w, "Teacher not Found", http.StatusNotFound)
-		return err
+		return utils.ErrorHandler(fmt.Errorf("teacher with ID %d not found", id), "Teacher not found")
 	}
 	return nil
 }
@@ -353,23 +369,20 @@ func DeleteTeacherByIdDBHandler(id int) error {
 func DeleteTeachersdDBHandler(ids []int) ([]int, error) {
 	db, err := ConnectDb()
 	if err != nil {
-		// http.Error(w, "Unable to connect to database", http.StatusInternalServerError)
 		log.Println(err)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Unable to connect to database")
 	}
 	defer db.Close()
 
 	tx, err := db.Begin()
 	if err != nil {
-		// http.Error(w, "Error starting Transaction ", http.StatusBadRequest)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error starting Transaction")
 	}
 
 	stmt, err := tx.Prepare("DELETE FROM teachers WHERE id=$1")
 	if err != nil {
 		tx.Rollback()
-		// http.Error(w, "Error preparing delete query", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error preparing delete query")
 	}
 	defer stmt.Close()
 
@@ -378,15 +391,13 @@ func DeleteTeachersdDBHandler(ids []int) ([]int, error) {
 		result, err := stmt.Exec(id)
 		if err != nil {
 			tx.Rollback()
-			// http.Error(w, "Error deleting teacher", http.StatusInternalServerError)
-			return nil, err
+			return nil, utils.ErrorHandler(err, "Error deleting teacher")
 		}
 
 		rowsAffected, err := result.RowsAffected()
 		if err != nil {
 			tx.Rollback()
-			// http.Error(w, "Error retrieving delete result", http.StatusInternalServerError)
-			return nil, err
+			return nil, utils.ErrorHandler(err, "Error retrieving delete result")
 		}
 
 		if rowsAffected > 0 {
@@ -395,20 +406,17 @@ func DeleteTeachersdDBHandler(ids []int) ([]int, error) {
 
 		if rowsAffected < 1 {
 			tx.Rollback()
-			// http.Error(w, fmt.Sprintf("ID %d does not exist", id), http.StatusInternalServerError)
-			return nil, err
+			return nil, utils.ErrorHandler(err, fmt.Sprintf("ID %d does not exist", id))
 		}
 	}
 
 	err = tx.Commit()
 	if err != nil {
-		// http.Error(w, "Error Committing Transaction", http.StatusInternalServerError)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "Error Committing Transaction")
 	}
 
 	if len(deletedIds) < 1 {
-		// http.Error(w, "IDs do not exist", http.StatusBadRequest)
-		return nil, err
+		return nil, utils.ErrorHandler(err, "IDs do not exist")
 	}
 	return deletedIds, nil
 }
