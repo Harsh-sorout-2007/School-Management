@@ -124,7 +124,7 @@ func PostTeacherHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // Put /teachers/{id}
-func PutTeacherHandler(w http.ResponseWriter, r *http.Request) {
+func PutTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 	idstr := r.PathValue("id")
 	id, err := strconv.Atoi(idstr)
 	if err != nil {
