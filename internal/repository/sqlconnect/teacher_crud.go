@@ -311,3 +311,59 @@ func DeleteTeachersdDBHandler(ids []int) ([]int, error) {
 	}
 	return deletedIds, nil
 }
+
+func GetStudentsByTeacherIdDb(teacherId string, students []models.Student) ([]models.Student, error) {
+	db, err := ConnectDb()
+	if err != nil {
+		return nil, utils.ErrorHandler(err, "Error connecting to database")
+	}
+	defer db.Close()
+
+	query := `SELECT id, first_name, last_name, email, class
+          FROM students
+          WHERE class = (
+              SELECT class FROM teachers WHERE id = $1
+          )`
+
+	rows, err := db.Query(query, teacherId)
+
+	if err != nil {
+		return nil, utils.ErrorHandler(err, "Error fetching students by teacher ID")
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var student models.Student
+		err := rows.Scan(&student.ID, &student.FirstName, &student.LastName, &student.Email, &student.Class)
+		if err != nil {
+			return nil, utils.ErrorHandler(err, "Error scanning student data")
+		}
+		students = append(students, student)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, utils.ErrorHandler(err, "Error iterating student rows")
+	}
+
+	return students, nil
+}
+
+func GetStudentsCountByTeacherIdDb(teacherId string) (int, error) {
+	db, err := ConnectDb()
+	if err != nil {
+		return 0, utils.ErrorHandler(err, "Error connecting to database")
+	}
+	defer db.Close()
+
+	var studentcount int
+
+	query := `SELECT COUNT(*) FROM students WHERE class = (SELECT class FROM teachers WHERE id = $1)`
+	err = db.QueryRow(query, teacherId).Scan(&studentcount)
+
+	if err != nil {
+		return 0, utils.ErrorHandler(err, "Error getting students count by teacher ID")
+	}
+
+	return studentcount, nil
+}

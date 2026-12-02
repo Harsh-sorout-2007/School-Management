@@ -123,7 +123,6 @@ func PostTeacherHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-// Put /teachers/{id}
 func PutTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 	idstr := r.PathValue("id")
 	id, err := strconv.Atoi(idstr)
@@ -151,7 +150,6 @@ func PutTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(updatedTeacherFromDB)
 }
 
-// Patch /teachers
 func UpdateTeachersHandler(w http.ResponseWriter, r *http.Request) {
 
 	var updates []map[string]interface{}
@@ -171,7 +169,6 @@ func UpdateTeachersHandler(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// Patch /teachers/{id}
 func UpdateTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 	idstr := r.PathValue("id")
 	id, err := strconv.Atoi(idstr)
@@ -199,7 +196,6 @@ func UpdateTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// DELETE /teachers/{id}
 func DeleteTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 	idstr := r.PathValue("id")
 	id, err := strconv.Atoi(idstr)
@@ -227,7 +223,6 @@ func DeleteTeacherByIdHandler(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// DELETE /teachers/
 func DeleteTeachersdHandler(w http.ResponseWriter, r *http.Request) {
 
 	var ids []int
@@ -254,3 +249,50 @@ func DeleteTeachersdHandler(w http.ResponseWriter, r *http.Request) {
 
 	json.NewEncoder(w).Encode(response)
 }
+
+func GetStudentsByTeacherId(w http.ResponseWriter, r *http.Request) {
+	teacherId := r.PathValue("id")
+
+	var students []models.Student
+
+	students, err := sqlconnect.GetStudentsByTeacherIdDb(teacherId, students)
+	if err != nil {
+		http.Error(w, "Unable to get Students by teacher id", http.StatusInternalServerError)
+		return
+	}
+
+	response := struct {
+		Status string           `json:"status"`
+		Count  int              `json:"count"`
+		Data   []models.Student `json:"data"`
+	}{
+		Status: "success",
+		Count:  len(students),
+		Data:   students,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+func GetStudentsCountByTeacherId(w http.ResponseWriter, r *http.Request) {
+	teacherId := r.PathValue("id")
+
+	studentcount,err := sqlconnect.GetStudentsCountByTeacherIdDb(teacherId)
+	if err!=nil {
+		http.Error(w,"Unable to get student count by teacher id.",http.StatusInternalServerError)
+		return
+	}
+	response := struct {
+		Status string `json:"status"`
+		Count  int    `json:"count"`
+	}{
+		Status: "success",
+		Count:  studentcount,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+
