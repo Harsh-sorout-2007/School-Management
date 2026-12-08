@@ -296,4 +296,4 @@ This is a learning project and is **not production-ready**. Do not expose it pub
 
 ## License
 
-No license has been added yet. All rights are reserved unless a license is added to this repository.
+This project is licensed under the MIT License. See the LICENSE file for details.
